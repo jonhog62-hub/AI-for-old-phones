@@ -1,0 +1,277 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>AI for Older Phones</title>
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script>
+        tailwind.config = {
+            theme: {
+                extend: {
+                    colors: {
+                        'primary-purple': '#6D28D9', // Deep Purple
+                        'accent-orange': '#F97316',  // Bright Orange
+                        'background-light': '#F3F4F6',
+                    },
+                    fontFamily: {
+                        sans: ['Inter', 'sans-serif'],
+                    }
+                }
+            }
+        }
+    </script>
+    <style>
+        /* Custom styles to enhance mobile experience and look */
+        body {
+            background-color: #f3f4f6;
+            min-height: 100vh;
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: flex-start;
+        }
+        .container {
+            width: 100%;
+            max-width: 600px;
+            padding: 1rem;
+            margin-top: 1rem;
+        }
+        #answer-area {
+            white-space: pre-wrap; /* Preserve formatting and line breaks */
+        }
+    </style>
+</head>
+<body class="font-sans text-gray-800">
+
+    <div class="container">
+        <!-- Header Section (Purple) -->
+        <header class="bg-primary-purple text-white p-6 rounded-t-xl shadow-lg">
+            <h1 class="text-3xl font-bold mb-1">AI for Older Phones</h1>
+            <p class="text-primary-purple-100 text-lg opacity-90">Search and Get the Answer Instantly</p>
+        </header>
+
+        <!-- Main Input and Controls -->
+        <main class="bg-white p-6 rounded-b-xl shadow-xl border-t-4 border-accent-orange">
+
+            <!-- Removed the Swedish instruction paragraph as requested. -->
+
+            <textarea id="prompt-input"
+                      rows="5"
+                      class="w-full p-3 mb-4 border-2 border-primary-purple/50 rounded-lg focus:ring-accent-orange focus:border-accent-orange transition duration-150 resize-none shadow-inner"
+                      placeholder="Type your query here... e.g., What is the latest news on space travel?"></textarea>
+
+            <button id="search-button"
+                    class="w-full bg-accent-orange text-white font-bold py-3 rounded-xl shadow-md hover:bg-orange-600 transition duration-200 disabled:opacity-50 disabled:cursor-not-allowed transform hover:scale-[1.01] active:scale-[0.99]">
+                Search
+            </button>
+
+            <!-- Loading Indicator -->
+            <div id="loading-indicator" class="hidden mt-6 text-center">
+                <div class="flex items-center justify-center space-x-2">
+                    <svg class="animate-spin h-5 w-5 text-primary-purple" xmlns="http://www.w3.org/2000/svg" fill="none" viewBox="0 0 24 24">
+                        <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
+                        <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
+                    </svg>
+                    <span class="text-primary-purple font-medium">Fetching Answer... Please wait.</span>
+                </div>
+            </div>
+
+            <!-- Answer Area -->
+            <div id="result-container" class="mt-6 hidden">
+                <h2 class="text-xl font-bold text-primary-purple mb-3 border-b-2 border-primary-purple/20 pb-1">Answer:</h2>
+                <div id="answer-area" class="bg-background-light p-4 rounded-lg shadow-inner text-base leading-relaxed">
+                    <!-- AI Answer will be inserted here -->
+                </div>
+
+                <div id="sources-area" class="mt-4">
+                    <h3 class="text-sm font-semibold text-gray-600 mb-2">Sources (for reference only):</h3>
+                    <ul id="source-list" class="list-disc list-inside space-y-1 text-xs text-gray-500">
+                        <!-- Sources will be inserted here -->
+                    </ul>
+                </div>
+            </div>
+
+            <!-- Error Message Box -->
+            <div id="error-message" class="hidden mt-6 bg-red-100 border border-red-400 text-red-700 px-4 py-3 rounded relative" role="alert">
+                <strong class="font-bold">An Error Occurred:</strong>
+                <span id="error-text" class="block sm:inline"></span>
+            </div>
+        </main>
+    </div>
+
+    <script type="module">
+        // Global variables for the Canvas environment
+        const apiKey = ""; // Gemini API Key
+        const apiUrl = `https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-preview-09-2025:generateContent?key=${apiKey}`;
+
+        // UI elements
+        const promptInput = document.getElementById('prompt-input');
+        const searchButton = document.getElementById('search-button');
+        const loadingIndicator = document.getElementById('loading-indicator');
+        const resultContainer = document.getElementById('result-container');
+        const answerArea = document.getElementById('answer-area');
+        const sourceList = document.getElementById('source-list');
+        const errorMessage = document.getElementById('error-message');
+        const errorText = document.getElementById('error-text');
+
+        // Handles error messages
+        function displayError(message) {
+            errorText.textContent = message;
+            errorMessage.classList.remove('hidden');
+        }
+
+        // Hides all messages
+        function hideAllMessages() {
+            errorMessage.classList.add('hidden');
+            resultContainer.classList.add('hidden');
+        }
+
+        // Controls UI during loading
+        function setLoading(isLoading) {
+            searchButton.disabled = isLoading;
+            loadingIndicator.classList.toggle('hidden', !isLoading);
+            if (isLoading) {
+                hideAllMessages();
+                answerArea.textContent = '';
+                sourceList.innerHTML = '';
+            }
+        }
+
+        // Main function to call the Gemini API
+        async function fetchAIResponse(prompt) {
+            if (!prompt.trim()) {
+                displayError("Please enter a query.");
+                return;
+            }
+
+            setLoading(true);
+
+            // System instruction to guide the AI's response
+            const systemPrompt = "You are a friendly AI assistant. Answer in English. Keep the response informative and concise. Use Google Search to base your answers on current information.";
+
+            const userQuery = prompt;
+
+            // Create multiple search queries for better grounding (English and a transliterated version).
+            // This still creates a search query based on the prompt, which is effective regardless of input language.
+            const searchQueries = [
+                userQuery,
+                // Create an English version of the query for Google Search
+                userQuery.replace(/[åäöÅÄÖ]/g, c => ({'å':'a', 'ä':'a', 'ö':'o', 'Å':'A', 'Ä':'A', 'Ö':'O'})[c] || c)
+            ];
+
+            const payload = {
+                contents: [{ parts: [{ text: userQuery }] }],
+                // Enable Google Search for grounding the answer on current data
+                tools: [{ "google_search": { "queries": searchQueries.slice(0, 3) } }],
+                systemInstruction: { parts: [{ text: systemPrompt }] },
+            };
+
+            // Implement exponential backoff to handle API limits
+            const maxRetries = 3;
+            let currentRetry = 0;
+            let response;
+            let result;
+
+            while (currentRetry < maxRetries) {
+                try {
+                    response = await fetch(apiUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify(payload)
+                    });
+
+                    if (response.status === 429) { // Too Many Requests (Rate Limit)
+                        currentRetry++;
+                        const delay = Math.pow(2, currentRetry) * 1000; // Exponential backoff (1s, 2s, 4s)
+                        await new Promise(resolve => setTimeout(resolve, delay));
+                        continue; // Retry loop
+                    }
+
+                    if (!response.ok) {
+                        throw new Error(`API call failed with status: ${response.status}`);
+                    }
+
+                    result = await response.json();
+                    break; // Success, break retry loop
+
+                } catch (e) {
+                    displayError(`Network Error: ${e.message}`);
+                    setLoading(false);
+                    return;
+                }
+            }
+
+            if (currentRetry === maxRetries) {
+                displayError("Could not connect to the AI service after multiple attempts. Please try again later.");
+                setLoading(false);
+                return;
+            }
+
+            setLoading(false);
+
+            const candidate = result.candidates?.[0];
+
+            if (candidate && candidate.content?.parts?.[0]?.text) {
+                const text = candidate.content.parts[0].text;
+                let sources = [];
+
+                // Extract sources from grounding metadata
+                const groundingMetadata = candidate.groundingMetadata;
+                if (groundingMetadata && groundingMetadata.groundingAttributions) {
+                    sources = groundingMetadata.groundingAttributions
+                        .map(attribution => ({
+                            uri: attribution.web?.uri,
+                            title: attribution.web?.title,
+                        }))
+                        .filter(source => source.uri && source.title); // Filter out invalid sources
+                }
+
+                // Update UI with answer and sources
+                answerArea.textContent = text;
+                resultContainer.classList.remove('hidden');
+
+                if (sources.length > 0) {
+                    sourceList.innerHTML = ''; // Clear old sources
+                    sources.forEach(source => {
+                        const listItem = document.createElement('li');
+                        const link = document.createElement('a');
+                        link.href = source.uri;
+                        link.target = "_blank";
+                        link.textContent = source.title;
+                        link.classList.add('hover:underline', 'text-primary-purple/80');
+                        listItem.appendChild(link);
+                        sourceList.appendChild(listItem);
+                    });
+                } else {
+                     // Display a message if no sources were found
+                    sourceList.innerHTML = '<li class="text-gray-400">No specific web sources found for this answer.</li>';
+                }
+
+            } else {
+                displayError("Could not generate an answer. Please try rephrasing your question.");
+            }
+        }
+
+        // Event listener for the button
+        searchButton.addEventListener('click', () => {
+            fetchAIResponse(promptInput.value);
+        });
+
+        // Event listener for the Enter key in the textarea
+        promptInput.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault(); // Prevent new line
+                fetchAIResponse(promptInput.value);
+            }
+        });
+
+        // To ensure the UI is ready and the button is active on start
+        window.onload = () => {
+            setLoading(false);
+            promptInput.focus();
+        };
+
+    </script>
+</body>
+</html>
